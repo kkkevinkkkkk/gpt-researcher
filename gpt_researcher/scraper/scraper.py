@@ -18,6 +18,7 @@ from . import (
     NoDriverScraper,
     TavilyExtract,
     FireCrawl,
+    Crawl4AIScraper,
 )
 
 
@@ -68,6 +69,10 @@ class Scraper:
             "firecrawl": {
                 "package_installation_name": "firecrawl-py",
                 "import_name": "firecrawl",
+            },
+            "craw4ai": {
+                "package_installation_name": "crawl4ai",
+                "import_name": "crawl4ai",
             },
         }
         pkg = pkg_map[scrapper_name]
@@ -176,6 +181,7 @@ class Scraper:
             "nodriver": NoDriverScraper,
             "tavily_extract": TavilyExtract,
             "firecrawl": FireCrawl,
+            "craw4ai": Crawl4AIScraper,
         }
 
         scraper_key = None

@@ -140,21 +140,48 @@ async def create_chat_completion_with_tools(
             logger.info("Getting final response from LLM after tool execution")
             final_response = await llm_with_tools.ainvoke(lc_messages)
             
-            # Track costs if callback provided
-            if cost_callback:
+        # Track costs and tokens if callbacks provided
+        if cost_callback:
+            # Check if cost_callback accepts content parameters for token calculation
+            import inspect
+            sig = inspect.signature(cost_callback)
+            if 'input_content' in sig.parameters and 'output_content' in sig.parameters:
                 from .costs import estimate_llm_cost
-                # Calculate costs for both calls
                 llm_costs = estimate_llm_cost(str(lc_messages), final_response.content or "")
-                cost_callback(llm_costs)
+                try:
+                    cost_callback(llm_costs, input_content=str(lc_messages), output_content=final_response.content or "", model_name=model)
+                except TypeError:
+                    cost_callback(llm_costs, input_content=str(lc_messages), output_content=final_response.content or "")
+            else:
+                from .costs import estimate_llm_cost
+                llm_costs = estimate_llm_cost(str(lc_messages), final_response.content or "")
+                try:
+                    cost_callback(llm_costs, model_name=model)
+                except TypeError:
+                    cost_callback(llm_costs)
             
             return final_response.content, tool_calls_metadata
         
         else:
             # No tool calls, return regular response
             if cost_callback:
-                from .costs import estimate_llm_cost
-                llm_costs = estimate_llm_cost(str(messages), response.content or "")
-                cost_callback(llm_costs)
+                # Check if cost_callback accepts content parameters for token calculation
+                import inspect
+                sig = inspect.signature(cost_callback)
+                if 'input_content' in sig.parameters and 'output_content' in sig.parameters:
+                    from .costs import estimate_llm_cost
+                    llm_costs = estimate_llm_cost(str(messages), response.content or "")
+                    try:
+                        cost_callback(llm_costs, input_content=str(messages), output_content=response.content or "", model_name=model)
+                    except TypeError:
+                        cost_callback(llm_costs, input_content=str(messages), output_content=response.content or "")
+                else:
+                    from .costs import estimate_llm_cost
+                    llm_costs = estimate_llm_cost(str(messages), response.content or "")
+                    try:
+                        cost_callback(llm_costs, model_name=model)
+                    except TypeError:
+                        cost_callback(llm_costs)
             
             return response.content, []
         

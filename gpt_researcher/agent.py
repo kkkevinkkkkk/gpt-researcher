@@ -142,6 +142,10 @@ class GPTResearcher:
         self.context = context or []
         self.headers = headers or {}
         self.research_costs = 0.0
+        self.total_input_tokens = 0
+        self.total_output_tokens = 0
+        # Track per-model token usage: {model_name: {"input": int, "output": int}}
+        self.per_model_token_usage: dict[str, dict[str, int]] = {}
         self.log_handler = log_handler
         self.prompt_family = get_prompt_family(prompt_family or self.cfg.prompt_family, self.cfg)
         
@@ -325,7 +329,11 @@ class GPTResearcher:
         self.context = await self.research_conductor.conduct_research()
 
         await self._log_event("research", step="research_completed", details={
-            "context_length": len(self.context)
+            "context_length": len(self.context),
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
+            "total_tokens": self.get_total_tokens(),
+            "total_costs": self.get_costs()
         })
         return self.context
 
@@ -353,17 +361,23 @@ class GPTResearcher:
         # Get total research costs
         total_costs = self.get_costs()
 
-        # Log deep research completion with costs
+        # Log deep research completion with costs and tokens
         await self._log_event("research", step="deep_research_complete", details={
             "context_length": len(self.context),
             "visited_urls": len(self.visited_urls),
-            "total_costs": total_costs
+            "total_costs": total_costs,
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
+            "total_tokens": self.get_total_tokens()
         })
 
-        # Log final cost update
+        # Log final cost and token update
         await self._log_event("research", step="cost_update", details={
             "cost": total_costs,
             "total_cost": total_costs,
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
+            "total_tokens": self.get_total_tokens(),
             "research_type": "deep_research"
         })
 
@@ -457,15 +471,124 @@ class GPTResearcher:
     def get_costs(self) -> float:
         return self.research_costs
 
+    def get_total_input_tokens(self) -> int:
+        return self.total_input_tokens
+
+    def get_total_output_tokens(self) -> int:
+        return self.total_output_tokens
+
+    def get_total_tokens(self) -> int:
+        return self.total_input_tokens + self.total_output_tokens
+
     def set_verbose(self, verbose: bool):
         self.verbose = verbose
 
-    def add_costs(self, cost: float) -> None:
+    def _add_costs(self, cost: float) -> None:
+        """Internal method to add costs only (used by add_costs wrapper)."""
         if not isinstance(cost, (float, int)):
             raise ValueError("Cost must be an integer or float")
         self.research_costs += cost
         if self.log_handler:
-            self._log_event("research", step="cost_update", details={
-                "cost": cost,
-                "total_cost": self.research_costs
-            })
+            import asyncio
+            try:
+                # Try to run the async log event
+                if asyncio.get_running_loop():
+                    asyncio.create_task(self._log_event("research", step="cost_update", details={
+                        "cost": cost,
+                        "total_cost": self.research_costs
+                    }))
+            except RuntimeError:
+                # No event loop running, skip logging
+                pass
+
+    def add_costs(self, cost: float, input_content: str = None, output_content: str = None, model_name: str | None = None, input_tokens: int | None = None, output_tokens: int | None = None) -> None:
+        """
+        Add costs and optionally calculate tokens from content.
+        
+        This method serves as a smart callback that can be used with create_chat_completion.
+        When called with just a cost, it only tracks costs. When the LLM utility detects
+        this is a GPTResearcher instance, it will also pass content to calculate tokens.
+        
+        Args:
+            cost (float): The cost to add
+            input_content (str, optional): Input content to calculate tokens from
+            output_content (str, optional): Output content to calculate tokens from
+            model_name (str, optional): The model name to attribute token usage to
+            input_tokens (int, optional): Direct input token count (preferred when available)
+            output_tokens (int, optional): Direct output token count (preferred when available)
+        """
+        # Always add the cost
+        self._add_costs(cost)
+        
+        # If explicit token counts are provided, prefer them
+        if isinstance(input_tokens, int) and isinstance(output_tokens, int):
+            self.add_tokens(input_tokens, output_tokens)
+            resolved_model_name = model_name
+            if not resolved_model_name:
+                resolved_model_name = getattr(self.cfg, "strategic_llm_model", None) or \
+                             getattr(self.cfg, "smart_llm_model", None) or \
+                             getattr(self.cfg, "fast_llm_model", None) or \
+                             "unknown_model"
+            if resolved_model_name not in self.per_model_token_usage:
+                self.per_model_token_usage[resolved_model_name] = {"input": 0, "output": 0}
+            self.per_model_token_usage[resolved_model_name]["input"] += int(input_tokens)
+            self.per_model_token_usage[resolved_model_name]["output"] += int(output_tokens)
+            return
+        
+        # Else, if content is provided, calculate and add tokens
+        if input_content is not None and output_content is not None:
+            from .utils.costs import estimate_llm_cost_and_tokens
+            # Estimate token counts from content
+            _, input_tokens, output_tokens = estimate_llm_cost_and_tokens(input_content, output_content)
+            self.add_tokens(input_tokens, output_tokens)
+            
+            # Best-effort: attribute tokens to the specific model being used
+            resolved_model_name = model_name
+
+            # Fallbacks if we couldn't introspect the model from the caller
+            if not resolved_model_name:
+                # Prefer strategic (used in deep research), else smart, else fast, else generic
+                resolved_model_name = getattr(self.cfg, "strategic_llm_model", None) or \
+                             getattr(self.cfg, "smart_llm_model", None) or \
+                             getattr(self.cfg, "fast_llm_model", None) or \
+                             "unknown_model"
+
+            if resolved_model_name not in self.per_model_token_usage:
+                self.per_model_token_usage[resolved_model_name] = {"input": 0, "output": 0}
+            self.per_model_token_usage[resolved_model_name]["input"] += int(input_tokens)
+            self.per_model_token_usage[resolved_model_name]["output"] += int(output_tokens)
+
+    def add_tokens(self, input_tokens: int, output_tokens: int) -> None:
+        if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+            raise ValueError("Token counts must be integers")
+        if input_tokens < 0 or output_tokens < 0:
+            raise ValueError("Token counts must be non-negative")
+        self.total_input_tokens += input_tokens
+        self.total_output_tokens += output_tokens
+        if self.log_handler:
+            import asyncio
+            try:
+                # Try to run the async log event
+                if asyncio.get_running_loop():
+                    asyncio.create_task(self._log_event("research", step="token_update", details={
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "total_input_tokens": self.total_input_tokens,
+                        "total_output_tokens": self.total_output_tokens
+                    }))
+            except RuntimeError:
+                # No event loop running, skip logging
+                pass
+
+    def add_costs_and_tokens(self, input_content: str, output_content: str) -> None:
+        """
+        Combined callback that calculates and adds both costs and tokens from LLM content.
+        
+        Args:
+            input_content (str): The input content sent to the LLM
+            output_content (str): The output content received from the LLM
+        """
+        from .utils.costs import estimate_llm_cost_and_tokens
+        cost, input_tokens, output_tokens = estimate_llm_cost_and_tokens(input_content, output_content)
+        self.add_costs(cost)
+        self.add_tokens(input_tokens, output_tokens)

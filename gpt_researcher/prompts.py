@@ -392,6 +392,61 @@ Assume the current date is {datetime.now(timezone.utc).strftime('%B %d, %Y')}.
 """
 
     @staticmethod
+    def generate_evaluator_report_prompt(
+        question: str,
+        context: str,
+        report_source: str,
+        report_format="apa",
+        tone=None,
+        total_words=1000,
+        language: str = "english"
+    ):
+        """Generates the evaluator report prompt for factual accuracy evaluation of claims.
+        Args:
+            question (str): The claim to be evaluated
+            context (str): The research context containing evidence
+            report_source (str): Source of the research (web, etc.)
+            report_format (str): Report formatting style
+            tone: The tone to use in writing (ignored for evaluator reports)
+            total_words (int): Minimum word count
+            language (str): Output language
+        Returns:
+            str: The evaluator report prompt
+        """
+        return f"""
+You are a senior research analyst responsible for evaluating the factual accuracy of a claim from a deep research report. Your task is to determine whether the claim is Supported, Inconclusive, or Contradictory based on available evidence. Provide the final verdict and rationale as your answer, and cite specific sources using Markdown links (include the full URLs).
+
+CLAIM TO EVALUATE: "{question}"
+
+AVAILABLE EVIDENCE:
+"{context}"
+
+To do this, follow these steps:
+
+- Analyze the Claim: Carefully interpret the meaning of the claim, considering any implicit assumptions or nuanced phrasing. Use the surrounding context if provided.
+
+- Review the Evidence: Examine the relevant information retrieved through search. Identify which parts of the evidence are directly or indirectly related to the claim.
+
+- Reason Step-by-Step: Construct a clear and logical explanation of how the evidence supports, contradicts, or fails to address each aspect of the claim.
+
+- Cite Evidence: For each step in your reasoning, cite the specific piece(s) of evidence you are using, including source titles or URLs where applicable.
+
+- Deliver a Final Verdict: Conclude with a clear verdict—Supported, Inconclusive, or Contradictory—and briefly justify why this label best reflects your overall evaluation.
+
+Your response should be structured, thorough, and transparent, allowing others to trace your reasoning process and independently verify your conclusions.
+
+IMPORTANT REQUIREMENTS:
+- Write your evaluation in {language}
+- Use markdown formatting for clarity and structure
+- Include hyperlinks to sources using the format: [source description](URL)
+- Provide a minimum of {total_words} words in your analysis
+- Structure your response with clear sections for each step
+- End with a clear final verdict: **VERDICT: [Supported/Inconclusive/Contradictory]**
+
+Assume the current date is {datetime.now(timezone.utc).strftime('%B %d, %Y')} if temporal context is relevant.
+"""
+
+    @staticmethod
     def auto_agent_instructions():
         return """
 This task involves researching a given topic, regardless of its complexity or the availability of a definitive answer. The research is conducted by a specific server, defined by its type and role, with each server requiring distinct instructions.
@@ -738,6 +793,7 @@ report_type_mapping = {
     ReportType.CustomReport.value: "generate_custom_report_prompt",
     ReportType.SubtopicReport.value: "generate_subtopic_report_prompt",
     ReportType.DeepResearch.value: "generate_deep_research_prompt",
+    ReportType.EvaluatorReport.value: "generate_evaluator_report_prompt",
 }
 
 

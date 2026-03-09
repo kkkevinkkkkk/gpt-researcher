@@ -33,7 +33,7 @@ class VectorstoreCompressor:
         self.prompt_family = prompt_family
 
     async def async_get_context(self, query, max_results=5):
-        """Get relevant context from vector store"""
+        """Get relevant context from vectorContextCompressor store"""
         results = await self.vector_store.asimilarity_search(query=query, k=max_results, filter=self.filter)
         return self.prompt_family.pretty_print_docs(results)
 

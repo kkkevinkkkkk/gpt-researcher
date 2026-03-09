@@ -172,7 +172,8 @@ The MCP client automatically detects connection types:
 To customize tool selection logic, extend `MCPToolSelector`:
 
 ```python
-from gpt_researcher.mcp import MCPToolSelector
+from mcp import MCPToolSelector
+
 
 class CustomToolSelector(MCPToolSelector):
     def _fallback_tool_selection(self, all_tools, max_tools):
@@ -185,7 +186,8 @@ class CustomToolSelector(MCPToolSelector):
 Extend `MCPResearchSkill` for custom result processing:
 
 ```python
-from gpt_researcher.mcp import MCPResearchSkill
+from mcp import MCPResearchSkill
+
 
 class CustomResearchSkill(MCPResearchSkill):
     def _process_tool_result(self, tool_name, result):

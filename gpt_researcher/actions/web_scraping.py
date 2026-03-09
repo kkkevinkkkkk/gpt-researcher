@@ -1,4 +1,5 @@
 from typing import Any
+import asyncio
 from colorama import Fore, Style
 
 from gpt_researcher.utils.workers import WorkerPool
@@ -32,10 +33,14 @@ async def scrape_urls(
 
     try:
         scraper = Scraper(urls, user_agent, cfg.scraper, worker_pool=worker_pool)
-        scraped_data = await scraper.run()
+        # Use cfg.scrape_timeout if available, else default to 120 seconds
+        timeout_seconds = getattr(cfg, "scrape_timeout", 120)
+        scraped_data = await asyncio.wait_for(scraper.run(), timeout=timeout_seconds)
         for item in scraped_data:
             if 'image_urls' in item:
                 images.extend(item['image_urls'])
+    except asyncio.TimeoutError:
+        print(f"{Fore.RED}Error in scrape_urls: timed out after {timeout_seconds}s{Style.RESET_ALL}")
     except Exception as e:
         print(f"{Fore.RED}Error in scrape_urls: {e}{Style.RESET_ALL}")
 

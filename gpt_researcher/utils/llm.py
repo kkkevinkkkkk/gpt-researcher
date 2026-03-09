@@ -10,7 +10,7 @@ from langchain.prompts import PromptTemplate
 from gpt_researcher.llm_provider.generic.base import NO_SUPPORT_TEMPERATURE_MODELS, SUPPORT_REASONING_EFFORT_MODELS, ReasoningEfforts
 
 from ..prompts import PromptFamily
-from .costs import estimate_llm_cost
+from .costs import estimate_llm_cost, estimate_llm_cost_and_tokens, INPUT_COST_PER_TOKEN, OUTPUT_COST_PER_TOKEN
 from .validators import Subtopics
 import os
 
@@ -81,13 +81,41 @@ async def create_chat_completion(
     response = ""
     # create response
     for _ in range(10):  # maximum of 10 attempts
-        response = await provider.get_chat_response(
-            messages, stream, websocket, **kwargs
+        result = await provider.get_chat_response(
+            messages, stream, websocket, return_usage=True, **kwargs
         )
+        if isinstance(result, tuple):
+            response, usage = result
+        else:
+            response, usage = result, None
 
         if cost_callback:
-            llm_costs = estimate_llm_cost(str(messages), response)
-            cost_callback(llm_costs)
+            input_tokens = None
+            output_tokens = None
+            llm_costs = None
+
+            if usage and isinstance(usage, dict):
+                # Use provider-reported token usage (no estimation)
+                input_tokens = int(usage.get("input_tokens", 0) or 0)
+                output_tokens = int(usage.get("output_tokens", 0) or 0)
+                llm_costs = (input_tokens * INPUT_COST_PER_TOKEN) + (output_tokens * OUTPUT_COST_PER_TOKEN)
+            else:
+                # Fallback to estimation (e.g., for providers/streaming without usage)
+                llm_costs, input_tokens, output_tokens = estimate_llm_cost_and_tokens(str(messages), response)
+
+            # Prefer passing explicit tokens if supported
+            try:
+                cost_callback(llm_costs, model_name=model, input_tokens=input_tokens, output_tokens=output_tokens)
+            except TypeError:
+                # Backward compatibility: try content-based signature
+                try:
+                    cost_callback(llm_costs, input_content=str(messages), output_content=response, model_name=model)
+                except TypeError:
+                    # Oldest signature
+                    try:
+                        cost_callback(llm_costs, model_name=model)
+                    except TypeError:
+                        cost_callback(llm_costs)
 
         return response
 

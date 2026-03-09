@@ -254,18 +254,42 @@ class GenericLLMProvider:
 
 
     async def get_chat_response(self, messages, stream, websocket=None, **kwargs):
+        # Optional flag: if True, return (response, usage_dict) instead of just response
+        return_usage = kwargs.pop("return_usage", False)
         if not stream:
             # Getting output from the model chain using ainvoke for asynchronous invoking
             output = await self.llm.ainvoke(messages, **kwargs)
 
             res = output.content
+            usage = None
+            try:
+                # Prefer LangChain's usage_metadata if available
+                if hasattr(output, "usage_metadata") and isinstance(output.usage_metadata, dict):
+                    usage_meta = output.usage_metadata or {}
+                    input_tokens = int(usage_meta.get("input_tokens", 0) or 0)
+                    output_tokens = int(usage_meta.get("output_tokens", 0) or 0)
+                    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+                else:
+                    # Fallback to response_metadata.token_usage schema
+                    meta = getattr(output, "response_metadata", {}) or {}
+                    token_usage = meta.get("token_usage", {}) or {}
+                    # Common keys: prompt_tokens / completion_tokens
+                    input_tokens = int(token_usage.get("prompt_tokens", 0) or 0)
+                    output_tokens = int(token_usage.get("completion_tokens", 0) or 0)
+                    if input_tokens or output_tokens:
+                        usage = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+            except Exception:
+                usage = None
 
         else:
             res = await self.stream_response(messages, websocket, **kwargs)
+            usage = None  # Usage generally unavailable in streaming mode
 
         if self.chat_logger:
             await self.chat_logger.log_request(messages, res)
 
+        if return_usage:
+            return res, usage
         return res
 
     async def stream_response(self, messages, websocket=None, **kwargs):

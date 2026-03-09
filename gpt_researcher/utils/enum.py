@@ -9,6 +9,7 @@ class ReportType(Enum):
     DetailedReport = "detailed_report"
     SubtopicReport = "subtopic_report"
     DeepResearch = "deep"
+    EvaluatorReport = "evaluator_report"
 
 
 class ReportSource(Enum):
